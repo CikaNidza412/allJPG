@@ -11,15 +11,6 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="/assets/favicon-16.png">
 
-  <!-- Google Analytics (GA4) -->
-  <script async src="https://www.googletagmanager.com/gtag/js?id=G-EBXM5LV7KM"></script>
-  <script>
-    window.dataLayer = window.dataLayer || [];
-    function gtag(){dataLayer.push(arguments);}
-    gtag('js', new Date());
-    gtag('config', 'G-EBXM5LV7KM', { anonymize_ip: true });
-  </script>
-
   <style>
     :root{
       color-scheme: light;
@@ -70,8 +61,14 @@
     .drop{
       margin-top:10px; background:var(--drop);
       border:2px dashed var(--dropBorder); border-radius:14px; padding:22px 18px; text-align:center;
-      cursor:pointer; user-select:none;
+      user-select:none;
     }
+    .target-presets{display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;}
+    .target-resize{display:flex; align-items:flex-start; gap:6px; margin-top:8px; font-size:12px;}
+    .target-resize input{margin:2px 0 0; flex-shrink:0;}
+    button:focus-visible, input:focus-visible, select:focus-visible{outline:2px solid #1d4ed8; outline-offset:2px;}
+    .file-note{display:block; margin-top:4px; font-size:12px; color:#374151; overflow-wrap:anywhere;}
+    .file-warning{color:#9a3412;}
     .drop .icon{font-size:34px; line-height:1; margin-bottom:8px;}
     .drop .title{margin:0; font-size:16px; color:rgba(37,99,235,.75); font-weight:600;}
     .drop .hint{margin:6px 0 0; font-size:12px; color:rgba(17,24,39,.65)}
@@ -438,9 +435,10 @@
       </div>
 
       <div class="drop" id="drop">
-        <div class="icon">📁</div>
-        <p class="title">Drop images here or click to choose</p>
-        <p class="hint">In-browser: JPG/PNG/WEBP/GIF/BMP (HEIC beta: may fail depending on browser)</p>
+        <div class="icon" aria-hidden="true">📁</div>
+        <p class="title">Drop images here or</p>
+        <button class="linkbtn" id="chooseFiles" type="button" style="margin-top:8px" aria-describedby="formatHint">Choose files</button>
+        <p class="hint" id="formatHint">JPG, PNG, WebP, GIF and BMP. HEIC/HEIF requires native browser support.</p>
         <input id="file" type="file" accept="image/*,.heic,.heif" multiple hidden />
       </div>
 
@@ -460,12 +458,18 @@
           <div class="grid3" id="simpleGrid">
             <div class="opt" data-help>
               <div class="optTitleRow">
-                <div class="optTitle">Target file size (KB) — “Make it under”</div>
+                <label class="optTitle" for="targetKB">Target file size (KB)</label>
                 <div class="infoDot" role="button" aria-label="Help">i</div>
               </div>
-              <input id="targetKB" type="number" min="0" placeholder="e.g. 300" />
-              <div class="help">
-                If set, the converter will reduce JPEG quality until the result is under this size (down to ~30%).
+              <input id="targetKB" type="number" min="0" placeholder="e.g. 300" aria-describedby="targetHelp" />
+              <div class="target-presets" role="group" aria-label="Target size presets">
+                <button type="button" class="linkbtn" data-target-kb="100" aria-pressed="false">100 KB</button>
+                <button type="button" class="linkbtn" data-target-kb="200" aria-pressed="false">200 KB</button>
+                <button type="button" class="linkbtn" data-target-kb="300" aria-pressed="false">300 KB</button>
+              </div>
+              <label class="target-resize"><input id="targetResize" type="checkbox" /> Allow smaller dimensions to reach target</label>
+              <div class="help" id="targetHelp">
+                JPEG quality can fall to 30%. By default the target never changes dimensions. Opt in above to scale further if needed. Each result shows if it exceeds the target.
               </div>
             </div>
 
@@ -566,7 +570,7 @@
               <button class="linkbtn" id="downloadZip" disabled>Download ZIP</button>
               <button class="linkbtn" id="clear" disabled>Clear</button>
             </div>
-            <div class="status" id="status">Ready.</div>
+            <div class="status" id="status" role="status" aria-live="polite" aria-atomic="true">Ready.</div>
           </div>
         </div>
       </div>
@@ -586,7 +590,7 @@
 
     <footer>
       <div class="footer-strong">© 2026 Uncle Nick’s Network</div>
-      Privacy: No logs, no tracking (server-side). This tool processes files locally in your browser.
+      Privacy: Images and ZIP files are processed in your browser. Your images are not uploaded. This converter does not use analytics.
     </footer>
   </div>
 
@@ -613,7 +617,7 @@
     </div>
   </div>
 
-  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+  <script src="jszip.min.js"></script>
 
   <script>
     const $ = (id) => document.getElementById(id);
@@ -682,7 +686,15 @@
     }
 
     function safeBaseName(filename){
-      return filename.replace(/\.[^.]+$/, "").replace(/[^\w\-]+/g, "_").slice(0, 80);
+      return filename.replace(/\.[^.]+$/, "").replace(/[^\w\-]+/g, "_").slice(0, 80) || "image";
+    }
+
+    function uniqueOutputName(stem, usedNames){
+      let name = stem + ".jpg";
+      let copy = 2;
+      while (usedNames.has(name.toLowerCase())) name = stem + "-" + copy++ + ".jpg";
+      usedNames.add(name.toLowerCase());
+      return name;
     }
 
     function downloadBlob(blob, filename){
@@ -714,7 +726,22 @@
         const tdRes = document.createElement("td");
         tdRes.className = "right sr";
         const res = state.results[idx];
-        tdRes.textContent = res ? fmtBytes(res.size) : "—";
+        tdRes.textContent = res?.blob ? fmtBytes(res.size) : "—";
+
+        if (res){
+          const note = document.createElement("span");
+          note.className = "file-note";
+          if (res.error){
+            note.classList.add("file-warning");
+            note.textContent = res.error;
+          } else if (res.targetBytes && res.size > res.targetBytes){
+            note.classList.add("file-warning");
+            note.textContent = `Target missed: ${res.size.toLocaleString()} bytes (limit ${res.targetBytes.toLocaleString()} bytes). ${res.width} × ${res.height} px.`;
+          } else {
+            note.textContent = `${res.name} · ${fmtBytes(res.size)} · ${res.width} × ${res.height} px`;
+          }
+          tdName.appendChild(note);
+        }
 
         const tdAct = document.createElement("td");
         tdAct.className = "right";
@@ -725,10 +752,11 @@
         wrap.style.flexWrap = "wrap";
         wrap.style.justifyContent = "flex-end";
 
-        if (res){
+        if (res?.blob){
           const dl = document.createElement("button");
           dl.className = "linkbtn";
           dl.textContent = "Download";
+          dl.setAttribute("aria-label", `Download ${res.name}`);
           dl.addEventListener("click", () => downloadBlob(res.blob, res.name));
           wrap.appendChild(dl);
         }
@@ -736,6 +764,8 @@
         const del = document.createElement("button");
         del.className = "dangerbtn";
         del.textContent = "Delete";
+        del.setAttribute("aria-label", `Delete ${f.name}`);
+        del.disabled = state.busy;
         del.addEventListener("click", () => deleteFile(idx));
         wrap.appendChild(del);
 
@@ -748,8 +778,8 @@
         tbody.appendChild(tr);
       });
 
-      const okCount = state.results.filter(Boolean).length;
-      $("downloadZip").disabled = okCount === 0;
+      const okCount = state.results.filter(r => r?.blob).length;
+      $("downloadZip").disabled = state.busy || okCount === 0;
     }
 
     function deleteFile(index){
@@ -773,7 +803,7 @@
     }
 
     const drop = $("drop");
-    drop.addEventListener("click", () => $("file").click());
+    $("chooseFiles").addEventListener("click", () => $("file").click());
     drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.style.opacity = "0.85"; });
     drop.addEventListener("dragleave", () => { drop.style.opacity = "1"; });
     drop.addEventListener("drop", (e) => {
@@ -786,6 +816,7 @@
     });
 
     function addFiles(files){
+      if (state.busy) return;
       const images = files.filter(f => f && (f.type.startsWith("image/") || /\.(heic|heif)$/i.test(f.name)));
       if (!images.length){ setStatus("No image files detected."); return; }
 
@@ -822,6 +853,22 @@
     $("quality").addEventListener("input", () => { $("qLabel").textContent = $("quality").value; });
     $("bg").addEventListener("change", () => { $("bgCustomWrap").style.display = $("bg").value === "custom" ? "block" : "none"; });
 
+    function syncTargetUI(){
+      const value = Number($("targetKB").value);
+      $("targetResize").disabled = !Number.isFinite(value) || value <= 0;
+      document.querySelectorAll("[data-target-kb]").forEach(button => {
+        button.setAttribute("aria-pressed", String(value === Number(button.dataset.targetKb)));
+      });
+    }
+    $("targetKB").addEventListener("input", syncTargetUI);
+    document.querySelectorAll("[data-target-kb]").forEach(button => {
+      button.addEventListener("click", () => {
+        $("targetKB").value = button.dataset.targetKb;
+        syncTargetUI();
+      });
+    });
+    syncTargetUI();
+
     function syncResizeUI(){
       const fit = $("resizeMode").value === "fit";
       const maxBox = $("maxBox");
@@ -852,31 +899,47 @@
           return { w: Math.max(1, Math.round(w * scale)), h: Math.max(1, Math.round(h * scale)) };
         }
 
-        async function jpegFromBitmap(bmp, outW, outH, bg, q){
-          const canvas = new OffscreenCanvas(outW, outH);
-          const ctx = canvas.getContext("2d", { alpha: false });
-          ctx.fillStyle = bg;
-          ctx.fillRect(0,0,outW,outH);
-          ctx.drawImage(bmp, 0, 0, outW, outH);
-          return await canvas.convertToBlob({ type: "image/jpeg", quality: q });
-        }
-
-        async function makeUnderTarget(bmp, outW, outH, bg, startQ, targetBytes){
-          let q = startQ;
-          let blob = await jpegFromBitmap(bmp, outW, outH, bg, q);
-          if (!targetBytes) return { blob, q };
-
+        async function makeUnderTarget(bmp, w, h, settings){
+          const target = settings.targetBytes;
           const floor = 0.30;
-          let attempts = 0;
+          const canvas = new OffscreenCanvas(w, h);
+          const ctx = canvas.getContext("2d", { alpha: false });
+          const draw = () => {
+            ctx.fillStyle = settings.bg;
+            ctx.fillRect(0, 0, w, h);
+            ctx.drawImage(bmp, 0, 0, w, h);
+          };
+          const encode = async (quality) => {
+            const jpeg = await canvas.convertToBlob({ type: "image/jpeg", quality });
+            if (jpeg.type !== "image/jpeg") throw new Error("JPEG encoding is not supported");
+            return jpeg;
+          };
+          draw();
+          let blob = await encode(settings.quality);
+          if (!target || blob.size <= target) return { blob, w, h };
 
-          while (blob.size > targetBytes && q > floor && attempts < 12){
-            const ratio = targetBytes / blob.size;
-            const nextQ = Math.max(floor, Math.min(q - 0.05, q * (0.5 + 0.5 * ratio)));
-            q = Number(nextQ.toFixed(3));
-            blob = await jpegFromBitmap(bmp, outW, outH, bg, q);
-            attempts++;
+          let q = settings.quality;
+          while (blob.size > target && q > floor){
+            const ratio = target / blob.size;
+            q = Math.max(floor, Math.min(q - 0.05, q * (0.5 + 0.5 * ratio)));
+            blob = await encode(q);
           }
-          return { blob, q };
+
+          if (settings.targetResize){
+            const initialW = w, initialH = h;
+            let scale = 1;
+            for (let attempt=0; blob.size > target && (w > 1 || h > 1) && attempt < 12; attempt++){
+              scale *= Math.max(0.3, Math.min(0.85, 0.95 * Math.sqrt(target / blob.size)));
+              const nextW = Math.max(1, Math.round(initialW * scale));
+              const nextH = Math.max(1, Math.round(initialH * scale));
+              if (nextW === w && nextH === h) continue;
+              w = canvas.width = nextW;
+              h = canvas.height = nextH;
+              draw();
+              blob = await encode(q);
+            }
+          }
+          return { blob, w, h };
         }
 
         self.onmessage = async (ev) => {
@@ -885,49 +948,51 @@
 
           const { files, settings } = msg;
           const total = files.length;
-          let done = 0;
-
           if (typeof OffscreenCanvas === "undefined" || typeof createImageBitmap === "undefined"){
-            self.postMessage({ type:"fatal", error:"Worker image processing not supported in this browser." });
+            self.postMessage({ type:"fatal", error:"This browser does not support local image processing here." });
             return;
           }
 
           for (let i=0; i<total; i++){
-            const f = files[i];
-            try{
-              const blob = new Blob([f.data], { type: f.mime || "application/octet-stream" });
-              const bmp = await createImageBitmap(blob);
-
-              let outW = bmp.width, outH = bmp.height;
-              if (settings.resizeMode === "fit"){
-                const s = calcFitSize(bmp.width, bmp.height, settings.maxW, settings.maxH);
-                outW = s.w; outH = s.h;
+            const { file, outName } = files[i];
+            let bmp;
+            try {
+              try {
+                bmp = await createImageBitmap(file);
+              } catch {
+                const heic = /heic|heif/i.test(file.type) || /[.](heic|heif)$/i.test(file.name);
+                throw new Error(heic
+                  ? "Cannot open this HEIC/HEIF image. This format needs native browser support; try a browser that supports it or export it as JPG or PNG first."
+                  : "Cannot open this image. Its format may be unsupported or the file may be damaged.");
               }
 
-              const { blob: outBlob } = await makeUnderTarget(
-                bmp, outW, outH, settings.bg, settings.quality, settings.targetBytes
-              );
+              const { w, h } = settings.resizeMode === "fit"
+                ? calcFitSize(bmp.width, bmp.height, settings.maxW, settings.maxH)
+                : { w: bmp.width, h: bmp.height };
 
-              const ab = await outBlob.arrayBuffer();
-
-              done++;
-              self.postMessage({ type:"result", index:i, ok:true, name:f.outName, size:outBlob.size, data:ab }, [ab]);
-              self.postMessage({ type:"progress", done, total });
-
+              let output;
+              try {
+                output = await makeUnderTarget(bmp, w, h, settings);
+              } catch {
+                throw new Error("Could not create a JPEG. Try resizing to smaller dimensions.");
+              }
+              self.postMessage({ type:"result", index:i, name:outName, size:output.blob.size,
+                blob:output.blob, width:output.w, height:output.h, targetBytes:settings.targetBytes });
             } catch (e){
-              done++;
-              self.postMessage({ type:"result", index:i, ok:false, error:String(e && e.message ? e.message : e) });
-              self.postMessage({ type:"progress", done, total });
+              self.postMessage({ type:"result", index:i, error:e.message || "Conversion failed." });
+            } finally {
+              if (bmp) bmp.close();
             }
+            self.postMessage({ type:"progress", done:i+1, total });
           }
-
           self.postMessage({ type:"done" });
         };
       `;
 
       const blob = new Blob([workerCode], { type: "application/javascript" });
       const url = URL.createObjectURL(blob);
-      state.worker = new Worker(url);
+      try { state.worker = new Worker(url); }
+      finally { URL.revokeObjectURL(url); }
     }
 
     async function convertAll(){
@@ -937,10 +1002,12 @@
       state.busy = true;
       $("convert").disabled = true;
       $("downloadZip").disabled = true;
+      $("chooseFiles").disabled = true;
+      $("clear").disabled = true;
 
       showProgress(true);
       setProgress(0, state.files.length);
-      setStatus("Converting… (worker)");
+      setStatus("Converting…");
 
       state.results = new Array(state.files.length).fill(null);
       renderTable();
@@ -949,93 +1016,99 @@
       const nameMode = state.advanced ? $("nameMode").value : "keep";
       const bg = state.advanced ? bgColor() : "#ffffff";
 
+      const targetKB = Number($("targetKB").value);
       const settings = {
         quality: qualityPct / 100,
         resizeMode: $("resizeMode").value,
-        maxW: Number($("maxW").value) || 0,
-        maxH: Number($("maxH").value) || 0,
-        bg: bg,
-        targetBytes: (Number($("targetKB").value) > 0) ? Math.round(Number($("targetKB").value) * 1024) : 0
+        maxW: Math.max(0, Number($("maxW").value) || 0),
+        maxH: Math.max(0, Number($("maxH").value) || 0),
+        bg,
+        targetBytes: (Number.isFinite(targetKB) && targetKB > 0) ? Math.max(1, Math.round(targetKB * 1024)) : 0,
+        targetResize: $("targetResize").checked
       };
 
-      const payload = [];
-      for (let i=0; i<state.files.length; i++){
-        const f = state.files[i];
-        const ab = await f.arrayBuffer();
+      const usedNames = new Set();
+      const payload = state.files.map((file, i) => {
+        const base = safeBaseName(file.name);
+        const stem = nameMode === "suffix" ? base + "-jpg"
+          : nameMode === "alljpg" ? `alljpg-${String(i+1).padStart(3,"0")}` : base;
+        return { file, outName: uniqueOutputName(stem, usedNames) };
+      });
 
-        const base = safeBaseName(f.name);
-        let outName = `${base}.jpg`;
-        if (nameMode === "suffix") outName = `${base}-jpg.jpg`;
-        if (nameMode === "alljpg") outName = `alljpg-${String(i+1).padStart(3,"0")}.jpg`;
-
-        payload.push({ name:f.name, mime:f.type || "", outName, data: ab });
-      }
-
-      ensureWorker();
-      const worker = state.worker;
-
-      const onMessage = (ev) => {
-        const m = ev.data || {};
-
-        if (m.type === "fatal"){
-          setStatus("Your browser does not support worker image processing. Try Chrome/Edge.");
-          showProgress(false);
-          state.busy = false;
-          $("convert").disabled = false;
+      let worker;
+      function finish(status, failed = false){
+        if (worker){
           worker.removeEventListener("message", onMessage);
-          return;
+          worker.removeEventListener("error", onError);
+          if (failed){
+            worker.terminate();
+            state.worker = null;
+          }
         }
-
+        if (failed) showProgress(false);
+        state.busy = false;
+        $("convert").disabled = false;
+        $("chooseFiles").disabled = false;
+        $("clear").disabled = false;
+        renderTable();
+        setStatus(status);
+      }
+      function onError(e){
+        e.preventDefault();
+        finish("Local image processing failed in this browser. Try again or use another browser.", true);
+      }
+      function onMessage(ev){
+        const m = ev.data || {};
+        if (m.type === "fatal") finish(m.error, true);
         if (m.type === "progress"){
           setProgress(m.done, m.total);
           setStatus(`Converting ${m.done}/${m.total}…`);
         }
-
         if (m.type === "result"){
-          if (m.ok){
-            const blob = new Blob([m.data], { type:"image/jpeg" });
-            state.results[m.index] = { name:m.name, blob, size:m.size };
-          } else {
-            state.results[m.index] = null;
-          }
+          state.results[m.index] = m;
           renderTable();
         }
-
         if (m.type === "done"){
-          const okCount = state.results.filter(Boolean).length;
-          setStatus(`Done. Converted ${okCount}/${state.files.length}.`);
-          $("downloadZip").disabled = okCount === 0;
-          $("convert").disabled = false;
-          state.busy = false;
-
-          if (okCount > 0 && window.showKofiCard) {
-            window.showKofiCard();
-          }
-
-          worker.removeEventListener("message", onMessage);
+          const ok = state.results.filter(r => r?.blob);
+          const failed = state.files.length - ok.length;
+          const misses = ok.filter(r => r.targetBytes && r.size > r.targetBytes).length;
+          finish(`Done. Converted ${ok.length}/${state.files.length}.`
+            + (failed ? ` ${failed} failed; see file details.` : "")
+            + (misses ? ` ${misses} exceeded the target size.` : ""));
+          if (ok.length && window.showKofiCard) window.showKofiCard();
         }
-      };
-
-      worker.addEventListener("message", onMessage);
-      worker.postMessage({ type:"convert", files: payload, settings }, payload.map(x => x.data));
+      }
+      try {
+        ensureWorker();
+        worker = state.worker;
+        worker.addEventListener("message", onMessage);
+        worker.addEventListener("error", onError);
+        worker.postMessage({ type:"convert", files:payload, settings });
+      } catch {
+        finish("Could not start local image processing in this browser.", true);
+      }
     }
 
     $("convert").addEventListener("click", convertAll);
 
     $("downloadZip").addEventListener("click", async () => {
-      const ok = state.results.filter(Boolean);
+      const ok = state.results.filter(r => r?.blob);
       if (!ok.length) return;
 
       setStatus("Building ZIP…");
       $("downloadZip").disabled = true;
 
-      const zip = new JSZip();
-      ok.forEach(r => zip.file(r.name, r.blob));
-      const blob = await zip.generateAsync({ type:"blob", compression:"DEFLATE", compressionOptions:{ level: 6 }});
-      downloadBlob(blob, "alljpg-converted.zip");
-
-      setStatus("ZIP downloaded.");
-      $("downloadZip").disabled = false;
+      try {
+        const zip = new JSZip();
+        ok.forEach(r => zip.file(r.name, r.blob));
+        const blob = await zip.generateAsync({ type:"blob" });
+        downloadBlob(blob, "alljpg-converted.zip");
+        setStatus("ZIP downloaded.");
+      } catch {
+        setStatus("Could not build the ZIP. Individual JPG downloads are still available.");
+      } finally {
+        $("downloadZip").disabled = state.busy || !state.results.some(r => r?.blob);
+      }
     });
 
     $("clear").addEventListener("click", () => {
